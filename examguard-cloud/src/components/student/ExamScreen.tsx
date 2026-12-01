@@ -205,7 +205,7 @@ export function ExamScreen({
           pointerEvents: (!isFullscreen && settings?.requireFullscreen) ? 'none' : 'auto',
         }}
         title="Exam Form"
-        sandbox="allow-scripts allow-forms allow-same-origin"
+        sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-storage-access-by-user-activation"
       />
 
         {(!isFullscreen && settings?.requireFullscreen) && (
