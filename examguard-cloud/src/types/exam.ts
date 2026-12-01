@@ -145,7 +145,8 @@ export type BlockedReason =
   | 'not_allowed'
   | 'terminated'
   | 'completed'
-  | 'one_submission';
+  | 'one_submission'
+  | 'active_conflict';
 
 // --------------------------------------------------------------------------
 // Dashboard Types (Admin)

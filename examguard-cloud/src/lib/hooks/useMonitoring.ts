@@ -58,13 +58,64 @@ export function useMonitoring({
     idRef.current = sessionId;
   }, [score, violations, sessionToken, sessionId]);
 
+  const flushNow = useCallback(async () => {
+    if (!tokenRef.current || !idRef.current) return;
+    const queue = queueRef.current;
+    const currentSummary = { ...summaryRef.current };
+
+    const checkRemoteTermination = (hbData: any) => {
+      if (hbData && hbData.success === false && hbData.message === 'Session is not active' && !isTerminatedRef.current) {
+        isTerminatedRef.current = true;
+        onTerminate('Your session was terminated by an administrator.');
+      }
+    };
+
+    if (queue.length === 0) {
+      const { data: hbData } = await (supabase.rpc as any)('heartbeat_student_session', {
+        session_token: tokenRef.current,
+        new_score: scoreRef.current,
+        new_violations: violationsRef.current,
+        new_summary: currentSummary,
+      });
+      checkRemoteTermination(hbData);
+      return;
+    }
+
+    const batch = queue.splice(0, queue.length);
+    const rowsToInsert = batch.map(e => ({
+      session_id: idRef.current,
+      event_type: e.event_type,
+      score_at_event: e.score_at_event,
+      duration: e.duration,
+      detail: e.detail,
+    }));
+
+    try {
+      await (supabase.from('activity_events') as any).insert(rowsToInsert);
+      const { data: hbData } = await (supabase.rpc as any)('heartbeat_student_session', {
+        session_token: tokenRef.current,
+        new_score: scoreRef.current,
+        new_violations: violationsRef.current,
+        new_summary: currentSummary,
+      });
+      checkRemoteTermination(hbData);
+    } catch (err) {
+      console.error('Failed to flush events', err);
+      queueRef.current.unshift(...batch);
+    }
+  }, [onTerminate, supabase]);
+
   const logEvent = useCallback((type: EventType, detail: string, duration = '00:00:00') => {
     if (!tokenRef.current || !idRef.current || isTerminatedRef.current) return;
 
+    const isViolation = type !== 'tab_return';
+
     // 1. Calculate new score
-    const deduction = settings?.deductions?.[type as keyof typeof settings.deductions] ?? DEDUCTIONS[type] ?? 0;
+    const deduction = isViolation
+      ? (settings?.deductions?.[type as keyof typeof settings.deductions] ?? DEDUCTIONS[type] ?? 0)
+      : 0;
     const newScore = Math.max(0, scoreRef.current - deduction);
-    const newViolations = violationsRef.current + 1;
+    const newViolations = isViolation ? violationsRef.current + 1 : violationsRef.current;
     
     // 2. Queue event
     queueRef.current.push({
@@ -77,6 +128,11 @@ export function useMonitoring({
     // 3. Update summary
     summaryRef.current[type] = (summaryRef.current[type] ?? 0) + 1;
 
+    if (!isViolation) return;
+
+    scoreRef.current = newScore;
+    violationsRef.current = newViolations;
+
     // 4. Update UI
     onUpdateScore(newScore, newViolations);
 
@@ -88,82 +144,40 @@ export function useMonitoring({
       });
     }
 
-    // 6. Check auto-termination
-    const minScore = settings?.thresholds?.['Min Score for Auto-End'] ?? MIN_SCORE;
-    if (newScore <= minScore) {
-      isTerminatedRef.current = true;
-      onTerminate('Integrity score dropped below minimum threshold.');
-      return;
+    // 6. Check auto-termination (only when Auto End on Violations is enabled)
+    if (settings?.autoEndOnViolations) {
+      const minScore = settings.thresholds?.['Min Score for Auto-End'] ?? MIN_SCORE;
+      if (newScore <= minScore) {
+        isTerminatedRef.current = true;
+        flushNow().finally(() => onTerminate('Integrity score dropped below minimum threshold.'));
+        return;
+      }
+
+      const maxViolations = settings.thresholds?.['Max: Total Violations'] ?? MAX_VIOLATIONS;
+      if (newViolations >= maxViolations) {
+        isTerminatedRef.current = true;
+        flushNow().finally(() => onTerminate('Maximum number of violations exceeded.'));
+        return;
+      }
+
+      const tabSwitches = summaryRef.current['tab_switch'] ?? 0;
+      const maxTabSwitches = settings.thresholds?.['Max: Tab Switches'] ?? 3;
+      if (type === 'tab_switch' && tabSwitches >= maxTabSwitches) {
+        isTerminatedRef.current = true;
+        flushNow().finally(() => onTerminate(`Session terminated: ${tabSwitches} tab switches detected.`));
+      }
     }
-    
-    const maxViolations = settings?.thresholds?.['Max: Total Violations'] ?? MAX_VIOLATIONS;
-    if (newViolations >= maxViolations) {
-      isTerminatedRef.current = true;
-      onTerminate('Maximum number of violations exceeded.');
-      return;
-    }
-    
-    // Auto-terminate on multiple tab switches (strict mode)
-    const tabSwitches = summaryRef.current['tab_switch'] ?? 0;
-    const maxTabSwitches = settings?.thresholds?.['Max: Tab Switches'] ?? 3;
-    if (type === 'tab_switch' && tabSwitches >= maxTabSwitches) {
-      isTerminatedRef.current = true;
-      onTerminate(`Session terminated: ${tabSwitches} tab switches detected.`);
-    }
-  }, [onUpdateScore, onTerminate, settings]);
+  }, [flushNow, onUpdateScore, onTerminate, settings]);
 
   // Batch flusher (runs every 30s)
   useEffect(() => {
     if (!sessionToken || !sessionId) return;
 
-    const flush = async () => {
-      const queue = queueRef.current;
-      const currentSummary = { ...summaryRef.current };
-      
-      // Heartbeat or batch processing
-      if (queue.length === 0) {
-        // Just heartbeat update via RPC to bypass RLS issues
-        await (supabase.rpc as any)('heartbeat_student_session', {
-          session_token: tokenRef.current,
-          new_score: scoreRef.current,
-          new_violations: violationsRef.current,
-          new_summary: currentSummary,
-        });
-        return;
-      }
-
-      // We have events to flush
-      const batch = queue.splice(0, MAX_BATCH_SIZE);
-      const rowsToInsert = batch.map(e => ({
-        session_id: idRef.current,
-        event_type: e.event_type,
-        score_at_event: e.score_at_event,
-        duration: e.duration,
-        detail: e.detail,
-      }));
-
-      try {
-        await (supabase.from('activity_events') as any).insert(rowsToInsert);
-        
-        // Update session state via RPC
-        await (supabase.rpc as any)('heartbeat_student_session', {
-          session_token: tokenRef.current,
-          new_score: scoreRef.current,
-          new_violations: violationsRef.current,
-          new_summary: currentSummary,
-        });
-      } catch (err) {
-        // Simple in-memory retry buffer (push back to front)
-        console.error('Failed to flush events', err);
-        queueRef.current.unshift(...batch);
-      }
-    };
-
-    const intervalId = setInterval(flush, FLUSH_INTERVAL_MS);
+    const intervalId = setInterval(flushNow, FLUSH_INTERVAL_MS);
     
     // Also flush on page unload
     const handleUnload = () => {
-      if (queueRef.current.length > 0) flush();
+      if (queueRef.current.length > 0) flushNow();
     };
     window.addEventListener('beforeunload', handleUnload);
 
@@ -171,7 +185,7 @@ export function useMonitoring({
       clearInterval(intervalId);
       window.removeEventListener('beforeunload', handleUnload);
     };
-  }, [sessionToken, sessionId, supabase]);
+  }, [sessionToken, sessionId, flushNow]);
 
   // ==========================================
   // EVENT LISTENERS
@@ -231,12 +245,14 @@ export function useMonitoring({
 
     // 4. Right-click
     const handleContextMenu = (e: MouseEvent) => {
+      if (!settings.monitorRightClick) return;
       e.preventDefault();
       logEvent('right_click', 'Attempted to right-click');
     };
 
     // 5. Keyboard shortcuts (Ctrl+C, Ctrl+V, Alt+Tab, DevTools)
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!settings.monitorKeyboard) return;
       // Print screen / Screenshot (best effort)
       if (e.key === 'PrintScreen') {
         logEvent('keyboard_shortcut', 'Attempted to take screenshot');
@@ -269,14 +285,13 @@ export function useMonitoring({
 
     // 6. Split screen detection (Resize)
     // Capture initial viewport dimensions at exam start (fullscreen or maximized).
-    // Win+Arrow snap halves the width, which drops below 90% of the initial size.
     const initialWidth = window.innerWidth;
     const initialHeight = window.innerHeight;
     const handleResize = () => {
-      if (
-        window.innerWidth < initialWidth * SPLIT_SCREEN_THRESHOLD ||
-        window.innerHeight < initialHeight * SPLIT_SCREEN_THRESHOLD
-      ) {
+      if (!settings.monitorSplitScreen) return;
+      const widthSnapped = window.innerWidth < initialWidth * SPLIT_SCREEN_THRESHOLD;
+      const heightSnapped = window.innerHeight < initialHeight * SPLIT_SCREEN_THRESHOLD && (!settings.requireFullscreen || !!document.fullscreenElement);
+      if (widthSnapped || heightSnapped) {
         logEvent('split_screen', `Window resized to ${window.innerWidth}×${window.innerHeight} (was ${initialWidth}×${initialHeight})`);
       }
     };

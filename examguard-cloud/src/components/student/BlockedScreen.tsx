@@ -13,6 +13,7 @@ const ICONS: Record<BlockedReason, string> = {
   terminated: '⛔',
   completed: '✅',
   one_submission: '📝',
+  active_conflict: '🔒',
 };
 
 const TITLES: Record<BlockedReason, string> = {
@@ -21,6 +22,7 @@ const TITLES: Record<BlockedReason, string> = {
   terminated: 'Session Terminated',
   completed: 'Already Submitted',
   one_submission: 'One Submission Only',
+  active_conflict: 'Active Session Detected',
 };
 
 export function BlockedScreen({ reason, message }: Props) {

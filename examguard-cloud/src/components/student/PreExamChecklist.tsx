@@ -111,7 +111,7 @@ export function PreExamChecklist({ settings, onReady, loading, error }: Props) {
 
   if (settings.screenSnapshots) {
     checks.push({
-      id: 'screen',
+      id: 'screen_share',
       label: screenError || 'Screen sharing permissions',
       passed: screenGranted,
       action: !screenGranted ? requestScreen : undefined,

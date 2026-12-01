@@ -12,6 +12,7 @@ export function useRealtimeDashboard(selectedFormId: string | null) {
   const [events, setEvents] = useState<ActivityEventRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const sessionIdsRef = useRef<Set<string>>(new Set());
 
   const fetchInitialData = useCallback(async () => {
     try {
@@ -29,12 +30,15 @@ export function useRealtimeDashboard(selectedFormId: string | null) {
       if (sessionError) throw sessionError;
       
       const sessionData = (sessionDataRaw || []) as SessionRow[];
+      sessionIdsRef.current = new Set(sessionData.map(s => s.id));
       setSessions(sessionData);
 
       // 2. Fetch recent events for these sessions
-      // (For performance, we just fetch the last 100 events globally, 
-      // or scoped by the sessions we just fetched if there's a selected form)
-      
+      if (selectedFormId && sessionData.length === 0) {
+        setEvents([]);
+        return;
+      }
+
       let eventQuery = supabase
         .from('activity_events')
         .select('*')
@@ -73,10 +77,13 @@ export function useRealtimeDashboard(selectedFormId: string | null) {
           }
 
           if (payload.eventType === 'INSERT') {
-            setSessions((prev) => [payload.new as SessionRow, ...prev]);
+            const newRow = payload.new as SessionRow;
+            sessionIdsRef.current.add(newRow.id);
+            setSessions((prev) => [newRow, ...prev]);
           } else if (payload.eventType === 'UPDATE') {
             setSessions((prev) => prev.map((s) => s.id === payload.new.id ? (payload.new as SessionRow) : s));
           } else if (payload.eventType === 'DELETE') {
+            sessionIdsRef.current.delete(payload.old.id);
             setSessions((prev) => prev.filter((s) => s.id !== payload.old.id));
           }
         }
@@ -89,19 +96,14 @@ export function useRealtimeDashboard(selectedFormId: string | null) {
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'activity_events' },
         (payload) => {
-          // If filtered, we need to check if the session_id belongs to the current form
-          // Since we don't have form_id on activity_events, we check against our local sessions state
-          setSessions((currentSessions) => {
-            const isRelevant = !selectedFormId || currentSessions.some(s => s.id === payload.new.session_id);
-            if (isRelevant) {
-              setEvents((prev) => {
-                const newEvent = payload.new as ActivityEventRow;
-                if (prev.some(e => e.id === newEvent.id)) return prev;
-                return [newEvent, ...prev].slice(0, 100);
-              });
-            }
-            return currentSessions;
-          });
+          const newEvent = payload.new as ActivityEventRow;
+          const isRelevant = !selectedFormId || sessionIdsRef.current.has(newEvent.session_id);
+          if (isRelevant) {
+            setEvents((prev) => {
+              if (prev.some(e => e.id === newEvent.id)) return prev;
+              return [newEvent, ...prev].slice(0, 100);
+            });
+          }
         }
       )
       .subscribe();

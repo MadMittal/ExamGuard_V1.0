@@ -40,17 +40,23 @@ export default function FormsManagementPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Normalize pasted Google Form URLs -> raw form ID, and strip optional "entry." prefix
+    const rawFormId = (editingForm.google_form_id || '').trim();
+    const formUrlMatch = /\/forms\/d\/(?:e\/)?([^/?#]+)/.exec(rawFormId);
+    const normalizedFormId = formUrlMatch ? formUrlMatch[1] : rawFormId;
+    const normalizedEmailField = (editingForm.email_field || '').trim().replace(/^entry\./i, '');
+
     try {
       if (editingForm.id) {
         // Update
         const { error } = await (supabase.from('forms') as any)
           .update({
             form_name: editingForm.form_name,
-            google_form_id: editingForm.google_form_id,
-            email_field: editingForm.email_field,
+            google_form_id: normalizedFormId,
+            email_field: normalizedEmailField,
             time_limit_minutes: editingForm.time_limit_minutes ? parseInt(editingForm.time_limit_minutes as any) : null,
             allowed_emails: editingForm.allowed_emails || null,
-            active: editingForm.active,
+            active: editingForm.active ?? true,
           })
           .eq('id', editingForm.id);
         if (error) throw error;
@@ -60,8 +66,8 @@ export default function FormsManagementPage() {
         const { error } = await (supabase.from('forms') as any)
           .insert({
             form_name: editingForm.form_name!,
-            google_form_id: editingForm.google_form_id!,
-            email_field: editingForm.email_field!,
+            google_form_id: normalizedFormId,
+            email_field: normalizedEmailField,
             time_limit_minutes: editingForm.time_limit_minutes ? parseInt(editingForm.time_limit_minutes as any) : null,
             allowed_emails: editingForm.allowed_emails || null,
             active: editingForm.active ?? true,
@@ -202,7 +208,7 @@ export default function FormsManagementPage() {
                 />
               </div>
               <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14 }}>
-                <input type="checkbox" checked={editingForm.active} onChange={e => setEditingForm({...editingForm, active: e.target.checked})} />
+                <input type="checkbox" checked={editingForm.active ?? true} onChange={e => setEditingForm({...editingForm, active: e.target.checked})} />
                 Active (Visible to students)
               </label>
               

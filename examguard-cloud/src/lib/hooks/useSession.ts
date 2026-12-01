@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import type { ExamInfo, ClientSettings, StudentScreen, BlockedReason } from '@/types/exam';
 import type { SessionConflictResult, StudentRow, SessionRow } from '@/lib/supabase/types';
@@ -49,6 +49,7 @@ const initialState: SessionState = {
 export function useSession(settings: ClientSettings | null, forms: ExamInfo[]) {
   const [state, setState] = useState<SessionState>(initialState);
   const supabase = createClient();
+  const handledOAuthRef = useRef(false);
 
   const update = useCallback((patch: Partial<SessionState>) => {
     setState(prev => ({ ...prev, ...patch }));
@@ -157,12 +158,16 @@ export function useSession(settings: ClientSettings | null, forms: ExamInfo[]) {
   }, [settings, supabase, update]);
 
   // Handle OAuth Redirect on mount
+  // Handle OAuth Redirect on mount (run once after forms and settings are ready)
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || handledOAuthRef.current) return;
+    if (!settings || forms.length === 0) return;
+
     const searchParams = new URLSearchParams(window.location.search);
     const formId = searchParams.get('formId');
 
-    if (formId && forms.length > 0) {
+    if (formId) {
+      handledOAuthRef.current = true;
       supabase.auth.getUser().then(({ data: { user } }) => {
         if (user && user.email) {
           const email = user.email;
@@ -174,7 +179,7 @@ export function useSession(settings: ClientSettings | null, forms: ExamInfo[]) {
         }
       });
     }
-  }, [forms, processStudentLogin, supabase, update]);
+  }, [forms, settings, processStudentLogin, supabase, update]);
 
   /** ExamInfo → PreChecklist */
   const goToChecklist = useCallback(() => {
@@ -281,6 +286,9 @@ export function useSession(settings: ClientSettings | null, forms: ExamInfo[]) {
   const endSession = useCallback(async (reason = 'Student submitted') => {
     if (!state.sessionToken) return;
     update({ screen: 'completing', loading: true });
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
 
     try {
       const { data, error } = await (supabase.rpc as any)('end_student_session', {
@@ -305,6 +313,9 @@ export function useSession(settings: ClientSettings | null, forms: ExamInfo[]) {
   /** Called by monitoring engine when auto-termination triggers */
   const terminateSession = useCallback(async (reason: string) => {
     if (!state.sessionToken) return;
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => {});
+    }
 
     try {
       const { data, error } = await (supabase.rpc as any)('end_student_session', {

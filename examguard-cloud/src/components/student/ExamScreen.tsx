@@ -108,14 +108,14 @@ export function ExamScreen({
           clearInterval(interval);
           onTerminate('Time limit exceeded');
         } 
-        // Warning toast at 60 seconds remaining
-        else if (secs <= 60 && secs > 0 && !warningShown) {
-          setWarningShown(true);
+        // Warning banner at 60 seconds remaining
+        else if (secs <= 60 && secs > 0) {
+          setWarningShown(prev => prev || true);
         }
       }
     }, 1000);
     return () => clearInterval(interval);
-  }, [computedEndTime, start, warningShown, onTerminate]);
+  }, [computedEndTime, start, onTerminate]);
 
   const severity = getScoreSeverity(score);
   const severityColor = severity === 'ok' ? 'var(--success)' : severity === 'warning' ? 'var(--warning)' : 'var(--danger)';
@@ -205,7 +205,7 @@ export function ExamScreen({
           pointerEvents: (!isFullscreen && settings?.requireFullscreen) ? 'none' : 'auto',
         }}
         title="Exam Form"
-        sandbox="allow-scripts allow-forms allow-same-origin allow-popups"
+        sandbox="allow-scripts allow-forms allow-same-origin"
       />
 
         {(!isFullscreen && settings?.requireFullscreen) && (

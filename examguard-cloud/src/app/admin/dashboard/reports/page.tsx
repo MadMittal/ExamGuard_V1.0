@@ -79,6 +79,8 @@ export default function ReportsPage() {
       'Status', 'Trust Score', 'Total Violations', 'Started At', 'Ended At', 'Reason'
     ];
 
+    const csvEscape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+
     // Map rows
     const rows = filteredSessions.map(s => [
       s.id,
@@ -92,8 +94,8 @@ export default function ReportsPage() {
       s.violations.toString(),
       s.started_at ? new Date(s.started_at).toLocaleString() : '',
       s.ended_at ? new Date(s.ended_at).toLocaleString() : '',
-      `"${(s.reason || '').replace(/"/g, '""')}"`
-    ]);
+      s.reason || ''
+    ].map(csvEscape));
 
     const csvContent = [
       headers.join(','),
@@ -108,6 +110,7 @@ export default function ReportsPage() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   return (
